@@ -7,6 +7,6 @@ whispy_client — Stream Python packages at runtime, no pip install required.
     numpy    = remote("numpy", version="1.26.4")
     bs4      = remote("beautifulsoup4", module="bs4", deps=True)
 """
-from .core import remote, configure, WhispyError, __version__
+from .core import WhispyError, __version__, configure, remote
 
-__all__ = ["remote", "configure", "WhispyError", "__version__"]
+__all__ = ["WhispyError", "__version__", "configure", "remote"]

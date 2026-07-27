@@ -17,16 +17,15 @@ import re
 import shutil
 import stat
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
 import zipfile
-import threading
 from io import BytesIO
 from pathlib import Path
-from typing import Optional
 
-from flask import Flask, jsonify, request, send_file, g
+from flask import Flask, g, jsonify, request, send_file
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 
@@ -85,7 +84,7 @@ def _normalize_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _validate_package_request(package: str, version: Optional[str]) -> None:
+def _validate_package_request(package: str, version: str | None) -> None:
     if not package:
         raise ValueError("Missing 'name' parameter")
     if not PACKAGE_NAME_RE.fullmatch(package):
@@ -216,7 +215,7 @@ def rank_wheel(filename: str, client_tags: list[str]) -> int:
 # PyPI metadata
 # ---------------------------------------------------------------------------
 
-def fetch_pypi_metadata(package: str, version: Optional[str] = None) -> dict:
+def fetch_pypi_metadata(package: str, version: str | None = None) -> dict:
     name = _normalize_name(package)
     if version:
         url = f"{PYPI_BASE}/{urllib.parse.quote(name)}/{urllib.parse.quote(version)}/json"
@@ -250,7 +249,7 @@ def resolve_dependencies(package: str, version: str) -> list[dict]:
 
         try:
             meta = fetch_pypi_metadata(name, ver or None)
-        except Exception as e:
+        except (RuntimeError, ValueError, urllib.error.URLError, TimeoutError) as e:
             log.warning("Skipping dep %s==%s: %s", name, ver, e)
             continue
 
@@ -358,7 +357,7 @@ def _safe_extract_tar(archive, dest_dir: Path) -> int:
     return extracted
 
 
-def _best_wheel(files: list[dict], client_tags: list[str]) -> Optional[dict]:
+def _best_wheel(files: list[dict], client_tags: list[str]) -> dict | None:
     wheels = [f for f in files if f["filename"].endswith(".whl")]
     compatible = [
         w for w in wheels
@@ -386,7 +385,7 @@ def _best_wheel(files: list[dict], client_tags: list[str]) -> Optional[dict]:
     return best
 
 
-def _sdist(files: list[dict]) -> Optional[dict]:
+def _sdist(files: list[dict]) -> dict | None:
     for f in files:
         if f["filename"].endswith((".tar.gz", ".zip")):
             return f
@@ -441,7 +440,7 @@ def _cache_key(package: str, version: str, tags_str: str, with_deps: bool) -> st
     return f"{_normalize_name(package)}-{version}-{tag_hash}{dep_suffix}"
 
 
-def cache_get(key: str) -> Optional[Path]:
+def cache_get(key: str) -> Path | None:
     meta_path = CACHE_DIR / f"{key}.json"
     zip_path = CACHE_DIR / f"{key}.zip"
     if not meta_path.exists() or not zip_path.exists():
@@ -455,7 +454,7 @@ def cache_get(key: str) -> Optional[Path]:
     return zip_path
 
 
-def _load_cached_bundle(key: str) -> Optional[tuple[BytesIO, list[dict]]]:
+def _load_cached_bundle(key: str) -> tuple[BytesIO, list[dict]] | None:
     """Load a cached bundle and re-check its SHA256 before serving it."""
     cached = cache_get(key)
     if not cached:
@@ -508,7 +507,7 @@ def _evict_if_needed():
 
 def fetch_package_zip(
     package: str,
-    version: Optional[str],
+    version: str | None,
     client_tags: list[str],
     with_deps: bool,
 ) -> tuple[BytesIO, str, list[dict]]:
@@ -571,8 +570,8 @@ def fetch_package_zip(
                         "items_extracted": files_count,
                     })
                     log.info("Successfully extracted %d files from %s for %s", files_count, chosen_filename, pkg["name"])
-                except Exception as e:
-                    log.error("Could not fetch %s: %s", pkg["name"], e, exc_info=True)
+                except (OSError, RuntimeError, ValueError, urllib.error.URLError, zipfile.BadZipFile):
+                    log.exception("Could not fetch %s", pkg["name"])
 
             # Check if any packages were successfully extracted.
             if not manifest:
@@ -591,7 +590,7 @@ def fetch_package_zip(
                         arcname = item.relative_to(tmp / pkg_name)
                         zf.write(item, arcname)
                         file_count += 1
-                    except Exception as e:
+                    except (OSError, ValueError, zipfile.LargeZipFile) as e:
                         log.warning("Failed to add file %s to zip: %s", item, e)
                         continue
 

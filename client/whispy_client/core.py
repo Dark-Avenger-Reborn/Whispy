@@ -28,17 +28,17 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-import zipfile
 import warnings
-from typing import Optional
+import zipfile
 
 __version__ = "1.1.0"
-__all__ = ["remote", "configure", "whispy_cleanup", "WhispyError"]
+__all__ = ["WhispyError", "configure", "remote", "whispy_cleanup"]
 
 # ---------------------------------------------------------------------------
 # Default CDN host — users can override via configure() or WHISPY_HOST env var
 # ---------------------------------------------------------------------------
 import os as _os
+
 _DEFAULT_HOST = _os.environ.get("WHISPY_HOST", "https://whispycdn.dev")
 
 _config = {
@@ -72,9 +72,9 @@ atexit.register(whispy_cleanup)
 
 def configure(
     *,
-    host: Optional[str] = None,
-    deps: Optional[bool] = None,
-    verbose: Optional[bool] = None,
+    host: str | None = None,
+    deps: bool | None = None,
+    verbose: bool | None = None,
 ) -> None:
     """
     Configure Whispy globally.
@@ -95,10 +95,10 @@ def configure(
 def remote(
     package: str,
     *,
-    module: Optional[str] = None,
-    version: Optional[str] = None,
-    deps: Optional[bool] = None,
-    host: Optional[str] = None,
+    module: str | None = None,
+    version: str | None = None,
+    deps: bool | None = None,
+    host: str | None = None,
 ) -> object:
     """
     Import a package from the Whispy CDN at runtime.
@@ -164,7 +164,7 @@ def remote(
         try:
             payload = json.loads(body)
             msg = payload.get("error") or payload.get("message") or body
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             msg = body or e.reason or "unknown server response"
 
         if e.code == 404:
@@ -233,7 +233,7 @@ def remote(
                     extracted_items.append(f"  [DIR]  {item}/")
                 else:
                     extracted_items.append(f"  [FILE] {item}")
-        except Exception:
+        except OSError:
             extracted_items.append("  (could not list directory)")
         
         extracted_str = "\n".join(extracted_items[:20])  # Show first 20 items
@@ -284,7 +284,7 @@ def remote(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _find_and_import_module(module_name: str, search_dir: str, verbose: bool = False) -> Optional[object]:
+def _find_and_import_module(module_name: str, search_dir: str, verbose: bool = False) -> object | None:
     """
     Try to find and import a module by searching in subdirectories.
     This handles cases where the wheel extraction creates unexpected directory structures.
@@ -298,7 +298,7 @@ def _find_and_import_module(module_name: str, search_dir: str, verbose: bool = F
             item_path = os.path.join(search_dir, item)
             if os.path.isdir(item_path) and item_path not in sys.path:
                 # Skip .dist-info directories
-                if item.endswith('.dist-info') or item.endswith('.data'):
+                if item.endswith(('.dist-info', '.data')):
                     continue
                 # Insert after stdlib entries, not at position 0, so we do not shadow stdlib modules.
                 _insert_sys_path_safely(item_path)
@@ -313,7 +313,7 @@ def _find_and_import_module(module_name: str, search_dir: str, verbose: bool = F
                     # Remove only the path we added so failed probes do not accumulate in sys.path.
                     _remove_sys_path_entry(item_path)
                     continue
-    except Exception:
+    except OSError:
         pass
     
     return None
@@ -353,7 +353,7 @@ def _path_is_under(candidate: str, root: str) -> bool:
     try:
         candidate_abs = _os.path.abspath(candidate)
         return _os.path.commonpath([candidate_abs, root]) == root
-    except Exception:
+    except ValueError:
         return False
 
 
@@ -499,4 +499,4 @@ def _platform_tags(system: str, machine: str, vi) -> list[str]:
 # ---------------------------------------------------------------------------
 # urllib.parse needed for _fetch_bytes params
 # ---------------------------------------------------------------------------
-import urllib.parse  # noqa: E402 (already imported via urllib.request chain)
+import urllib.parse
