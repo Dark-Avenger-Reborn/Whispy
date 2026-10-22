@@ -615,20 +615,29 @@ def fetch_package_zip(
 # Routes
 # ---------------------------------------------------------------------------
 @app.before_request
+def _start_timer():
+    g.start = time.monotonic()
+
+
+@app.before_request
 def verify_secret():
     secret = os.environ.get("WHISPY_SECRET")
     if secret and request.headers.get("X-Whispy-Secret") != secret:
         return jsonify({"error": "Forbidden"}), 403
 
-@app.before_request
-def _start_timer():
-    g.start = time.monotonic()
-
 
 @app.after_request
 def _log_request(resp):
-    duration = (time.monotonic() - g.start) * 1000
-    log.info("%s %s %d %.1fms", request.method, request.path, resp.status_code, duration)
+    started = getattr(g, "start", None)
+    duration = (time.monotonic() - started) * 1000 if started is not None else 0.0
+
+    log.info(
+        "%s %s %d %.1fms",
+        request.method,
+        request.path,
+        resp.status_code,
+        duration,
+    )
     resp.headers["X-Whispy-Version"] = "1.1.0"
     return resp
 
